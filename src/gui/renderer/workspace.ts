@@ -11,7 +11,7 @@ import { el, element, errorText, getBridge } from "./dom";
 import { checkSelectedFolder, chooseImages, clearImages, renderFiles, renderImages, renderWorkspaceLabel, updateFolderAccess, visionEnabled } from "./files";
 import { interpolate } from "./i18n";
 import { refreshMemory } from "./memory";
-import { createBot, loadBotPage, persistSessions, scheduleSessionSave } from "./sessions";
+import { createBot, loadBotPage, persistSessions, resetArchivedChanges, scheduleSessionSave } from "./sessions";
 import {
   clearSearchReveal, fillSettings, keepTaskOptions, renderShortcutsPlatform, resetApiKeyVisibility,
   saveWorkspaceModelSelection, selectSettingsTab, syncWorkspaceControls,
@@ -285,6 +285,7 @@ export function createWorkspaceActions(store: RendererStore) {
     }
     store.currentBot.draft = element<HTMLTextAreaElement>("task-input").value;
     if (!persistSessions(store)) return;
+    if (store.currentBot !== bot) resetArchivedChanges(store.currentBot);
     setNavigationPending(true);
     try {
       if (!bot.turns.length && bot.turnCount > 0) await loadBotPage(bot);
@@ -639,8 +640,7 @@ export function createWorkspaceActions(store: RendererStore) {
     if (!persistSessions(store, bot, turn)) return;
     if (archived && event.type === "file-change") {
       if (!bot.olderChangePaths.includes(event.change.path)) bot.olderChangePaths.push(event.change.path);
-      bot.olderChanges = undefined;
-      bot.olderChangesRequest = undefined;
+      resetArchivedChanges(bot);
       if (bot === store.currentBot) renderChanges(store);
     }
     void getBridge().acknowledgeOutcome(outcome.id).catch(() => undefined);

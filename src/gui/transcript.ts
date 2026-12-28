@@ -5,6 +5,29 @@ import type { LocalActivity } from "../local-tools";
 import type { SelectedImage } from "./shared";
 
 export const BOT_PAGE_SIZE = 50;
+export const BOT_CHANGE_PAGE_SIZE = 50;
+
+export interface ArchivedChangeCursor {
+  seq: number;
+  position: number;
+}
+
+export interface ArchivedChangeSummary {
+  id: string;
+  path: string;
+  operation: FileChange["operation"];
+  additions: number | null;
+  deletions: number | null;
+  seq: number;
+  turnId: string;
+  position: number;
+}
+
+export interface ArchivedChangePage {
+  changes: ArchivedChangeSummary[];
+  cursor?: ArchivedChangeCursor;
+  hasMore: boolean;
+}
 
 export type CommittedActivity = LocalActivity & { id?: string };
 

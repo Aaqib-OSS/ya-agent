@@ -12,6 +12,7 @@ import { FolderAccessChangedError } from "../folder-grants";
 import { installApplicationMenu } from "../menu";
 import type { ChatMessage } from "../../types";
 import type { SelectedImage, TaskEvent, TaskTransportEvent, UndoOutcome } from "../shared";
+import { BOT_CHANGE_PAGE_SIZE, type ArchivedChangeCursor } from "../transcript";
 import { DesktopRuntime, LOCAL_ACTION_TIMEOUT_MS, QUESTION_TIMEOUT_MS } from "./runtime";
 import { restoreBotIds, validateDecision, validateSettings, validateTaskOptions, validateWorkspaceModelSelection, validBotId } from "./validators";
 
@@ -157,9 +158,21 @@ export function registerDesktopIpc(runtime: DesktopRuntime): void {
     if (!validBotId(id) || (before !== undefined && !Number.isSafeInteger(before))) throw new Error("Invalid history cursor.");
     return runtime.botHistory.page(id, before);
   });
-  handle("bot-history:changes", (_event, id: unknown, before: number) => {
-    if (!validBotId(id) || !Number.isSafeInteger(before)) throw new Error("Invalid history cursor.");
-    return runtime.botHistory.olderChanges(id, before);
+  handle("bot-history:change-page", (_event, id: unknown, before: unknown, cursor: unknown) => {
+    const validCursor = cursor === undefined || (isRecord(cursor) && Number.isSafeInteger(cursor.seq)
+      && Number(cursor.seq) > 0 && Number.isSafeInteger(cursor.position) && Number(cursor.position) >= 0);
+    if (!validBotId(id) || !Number.isSafeInteger(before) || Number(before) <= 0 || !validCursor
+      || (isRecord(cursor) && Number(cursor.seq) >= Number(before))) {
+      throw new Error("Invalid archived change page request.");
+    }
+    return runtime.botHistory.archivedChangePage(id, Number(before), cursor as ArchivedChangeCursor | undefined, BOT_CHANGE_PAGE_SIZE);
+  });
+  handle("bot-history:change-detail", (_event, id: unknown, seq: unknown, turnId: unknown, position: unknown, changeId: unknown) => {
+    if (!validBotId(id) || !Number.isSafeInteger(seq) || Number(seq) <= 0 || !validBotId(turnId)
+      || !Number.isSafeInteger(position) || Number(position) < 0 || !validBotId(changeId)) {
+      throw new Error("Invalid archived change detail request.");
+    }
+    return runtime.botHistory.archivedChangeDetail(id, Number(seq), turnId, Number(position), changeId);
   });
   ipcMain.on("bot-history:find-turn", (event, id: unknown, turnId: unknown) => {
     try {

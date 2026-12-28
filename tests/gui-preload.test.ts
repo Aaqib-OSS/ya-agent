@@ -38,6 +38,18 @@ describe("GUI task event delivery", () => {
     bridge = mocks.expose.mock.calls[0]![1] as YaBridge;
   });
 
+  it("routes archived change paging and detail requests through scoped IPC", async () => {
+    const page = { changes: [], hasMore: false };
+    const detail = { id: "change", path: "notes.txt", operation: "edit", additions: 1, deletions: 1, hunks: [], truncated: false };
+    mocks.invoke.mockResolvedValueOnce(page).mockResolvedValueOnce(detail);
+    expect(await bridge.botChangePage("bot", 20, { seq: 19, position: 3 })).toBe(page);
+    expect(await bridge.botChangeDetail("bot", 19, "turn", 3, "change")).toBe(detail);
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["bot-history:change-page", "bot", 20, { seq: 19, position: 3 }],
+      ["bot-history:change-detail", "bot", 19, "turn", 3, "change"],
+    ]);
+  });
+
   it.each([false, true])("drains late file-change and activity events before settling a task (failure=%s)", async (failed) => {
     let flushId = "";
     mocks.invoke.mockImplementation(async (channel: string, id?: string) => {

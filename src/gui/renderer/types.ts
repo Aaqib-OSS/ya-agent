@@ -2,7 +2,7 @@ import type { CommandEvent, CommandResult } from "../../commands";
 import type { FileChange } from "../../file-diff";
 import type { HistoryEntry, StoredHistoryKind } from "../../history";
 import type { LocalAction, LocalActivity } from "../../local-tools";
-import type { BotMetadata, BotPage } from "../transcript";
+import type { ArchivedChangeCursor, ArchivedChangePage, ArchivedChangeSummary, BotMetadata, BotPage } from "../transcript";
 import type { TodoItem } from "../../todos";
 import type { ConversationMessage, ImageDetail, WebMode } from "../../types";
 import type { Language } from "../controller";
@@ -41,12 +41,17 @@ export type {
 
 export type ShellCommandEvent = CommandEvent;
 
-export type { CommittedActivity, ConversationCommand, ConversationTurn } from "../transcript";
+export type { ArchivedChangeCursor, ArchivedChangePage, ArchivedChangeSummary, CommittedActivity, ConversationCommand, ConversationTurn } from "../transcript";
 
 export interface DesktopBot extends BotMetadata, BotPage {
   turnCount: number;
-  olderChanges?: FileChange[];
-  olderChangesRequest?: Promise<FileChange[]>;
+  archivedChanges?: ArchivedChangeSummary[];
+  archivedChangeCursor?: ArchivedChangeCursor;
+  archivedChangesHasMore?: boolean;
+  archivedChangesRequest?: Promise<ArchivedChangePage>;
+  archivedChangesError?: boolean;
+  archivedChangesBefore?: number;
+  historyRevision?: number;
   expandedHistory?: boolean;
 }
 

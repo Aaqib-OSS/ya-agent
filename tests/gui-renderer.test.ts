@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createTwoFilesPatch } from "diff";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { ArchivedChangePage } from "../src/gui/transcript";
+import type { DesktopBot, YaBridge } from "../src/gui/renderer/types";
+import { renderChanges } from "../src/gui/renderer/diff-view";
+import { resetArchivedChanges } from "../src/gui/renderer/sessions";
 import { createFileChange } from "../src/file-diff";
 import { formatActivityAuditWarning, renderActivities } from "../src/gui/renderer/approvals";
 import { diffDisplayLines, fileChangeText, patchHunks } from "../src/gui/renderer/diff-view";
@@ -14,7 +18,7 @@ describe("GUI renderer modules", () => {
   it("translates and interpolates localized copy", () => {
     expect(translate("en", "settingsTabGeneral")).toBe("General");
     expect(translate("zh-CN", "settingsTabGeneral")).toBe("常规");
-    expect(interpolate(translate("en", "changesSummary"), { files: 2, changes: 5 })).toBe("2 files · 5 changes");
+    expect(interpolate(translate("en", "changesSummary"), { files: 2, changes: 5 })).toBe("2 files · 5 changes shown");
   });
 
   it("validates persisted commands, file changes, and activities", () => {
@@ -105,6 +109,81 @@ describe("GUI renderer modules", () => {
       expect(warningsFor(zhRows[1]!)[0]!.children).toEqual(["未能保存审计日志（操作已拒绝）：read-only fs"]);
     } finally {
       globalThis.document = previousDocument;
+    }
+  });
+
+  it("discards an archived page reply after the timeline boundary changes", async () => {
+    type Deferred<T> = { promise: Promise<T>; resolve(value: T): void };
+    const deferred = <T>(): Deferred<T> => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => { resolve = done; });
+      return { promise, resolve };
+    };
+    const first = deferred<ArchivedChangePage>();
+    const second = deferred<ArchivedChangePage>();
+    const bridge = {
+      botChangePage: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise),
+    } as unknown as YaBridge;
+    class FakeElement {
+      className = "";
+      textContent = "";
+      hidden = false;
+      open = false;
+      dataset: Record<string, string | undefined> = {};
+      children: unknown[] = [];
+      append(...nodes: unknown[]): void { this.children.push(...nodes); }
+      replaceChildren(...nodes: unknown[]): void { this.children = [...nodes]; }
+      querySelectorAll(): unknown[] { return []; }
+      addEventListener(): void {}
+      setAttribute(): void {}
+    }
+    const nodes = new Map(["changes-count", "changes-summary", "change-list"].map((id) => [id, new FakeElement()]));
+    const previousDocument = globalThis.document;
+    const previousWindow = globalThis.window;
+    globalThis.document = {
+      createElement: () => new FakeElement(),
+      getElementById: (id: string) => nodes.get(id) ?? null,
+    } as unknown as Document;
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { ya: bridge } });
+    const store = createRendererStore();
+    store.state = { language: "en" } as typeof store.state;
+    store.drawerPage = "changes";
+    const bot = {
+      id: "writer", title: "Writer", instructions: "", updatedAt: 1, draft: "", activities: [],
+      turnCount: 20, turns: [], olderChangePaths: ["old.txt"], before: 20,
+      archivedChangesBefore: 20, historyRevision: 1,
+    } as DesktopBot;
+    store.currentBot = bot;
+    const oldPage: ArchivedChangePage = {
+      changes: [{ id: "old", path: "old.txt", operation: "edit", additions: 1, deletions: 0,
+        seq: 10, turnId: "turn-old", position: 0 }],
+      hasMore: false,
+    };
+    const currentPage: ArchivedChangePage = {
+      changes: [{ id: "current", path: "current.txt", operation: "edit", additions: 2, deletions: 1,
+        seq: 8, turnId: "turn-current", position: 0 }],
+      hasMore: false,
+    };
+    try {
+      renderChanges(store);
+      expect(bot.archivedChangesRequest).toBe(first.promise);
+
+      bot.before = 15;
+      resetArchivedChanges(bot, 15);
+      renderChanges(store);
+      expect(bot.archivedChangesRequest).toBe(second.promise);
+
+      first.resolve(oldPage);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(bot.archivedChanges).toBeUndefined();
+
+      second.resolve(currentPage);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(bot.archivedChanges?.map(({ id }) => id)).toEqual(["current"]);
+    } finally {
+      globalThis.document = previousDocument;
+      if (previousWindow === undefined) Reflect.deleteProperty(globalThis, "window");
+      else Object.defineProperty(globalThis, "window", { configurable: true, value: previousWindow });
     }
   });
 

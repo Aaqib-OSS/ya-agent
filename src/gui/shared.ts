@@ -5,7 +5,7 @@ import type { HistoryEntry, StoredHistoryKind } from "../history";
 import type { ApprovalDecision, LocalAction, LocalActivity } from "../local-tools";
 import type { RunResult } from "../orchestrator";
 import type { TodoItem } from "../todos";
-import type { BotIndex, BotPage, ConversationTurn, HistoryUpdate } from "./transcript";
+import type { ArchivedChangeCursor, ArchivedChangePage, BotIndex, BotPage, ConversationTurn, HistoryUpdate } from "./transcript";
 import type { BotProfile, ConversationMessage, ImageDetail, SubagentProgress, WebMode } from "../types";
 import type { Language, Theme } from "./controller";
 
@@ -129,7 +129,8 @@ export interface YaBridge {
   botIndex(): Promise<BotIndex | undefined>;
   importBotHistory(legacy: string | null): Promise<BotIndex>;
   botPage(id: string, before?: number): Promise<BotPage>;
-  olderBotChanges(id: string, before: number): Promise<FileChange[]>;
+  botChangePage(id: string, before: number, cursor?: ArchivedChangeCursor): Promise<ArchivedChangePage>;
+  botChangeDetail(id: string, seq: number, turnId: string, position: number, changeId: string): Promise<FileChange | undefined>;
   findBotTurn(id: string, turnId: string): { turn: ConversationTurn; latest: boolean } | null;
   saveBotHistory(update: HistoryUpdate): boolean;
   chooseImages(): Promise<SelectedImage[] | undefined>;

@@ -2,11 +2,11 @@ import { el, element, errorText, getBridge } from "./dom";
 import { setStatus } from "./status";
 import { interpolate, translate } from "./i18n";
 import { t, type RendererStore } from "./state";
-import type { DiffDisplayLine, FileChange, Language } from "./types";
+import type { ArchivedChangeCursor, ArchivedChangeSummary, DesktopBot, DiffDisplayLine, FileChange, Language } from "./types";
 
 export function botChanges(store: RendererStore): FileChange[] {
   const bot = store.currentBot;
-  return bot ? [...(bot.olderChanges ?? []), ...bot.turns.flatMap((turn) => turn.changes ?? [])] : [];
+  return bot ? bot.turns.flatMap((turn) => turn.changes ?? []) : [];
 }
 
 /** The hunks of a unified patch, which is how an action describes a change that is not applied yet. */
@@ -73,105 +73,211 @@ export function diffRow(line: DiffDisplayLine): HTMLElement {
   );
 }
 
-export function fileChangeCard(store: RendererStore, change: FileChange, open = false): HTMLDetailsElement {
+
+function renderChangeBody(store: RendererStore, body: HTMLElement, change: FileChange): void {
+  body.replaceChildren();
+  const language = store.state?.language ?? "en";
+  const rows = diffDisplayLines(change, language);
+  if (rows.length > 0) {
+    const copy = el("button", {
+      type: "button",
+      className: "diff-copy",
+      onClick: () => {
+        void (async () => {
+          try {
+            await navigator.clipboard.writeText(fileChangeText(change, language));
+            copy.textContent = t(store, "copiedDiff");
+          } catch { copy.textContent = t(store, "copyDiffFailed"); }
+        })();
+      },
+    }, t(store, "copyDiff"));
+    const grid = el("div", "diff-grid");
+    const scroll = el("div", {
+      className: "diff-lines",
+      tabIndex: 0,
+      attrs: { role: "region", "aria-label": t(store, "changes") + " · " + change.path },
+    }, grid);
+    let expanded = false;
+    const appendRow = (line: DiffDisplayLine): void => grid.append(diffRow(line));
+    const renderRows = (): void => {
+      grid.replaceChildren();
+      if (rows.length <= 16 || expanded) rows.forEach(appendRow);
+      else rows.slice(0, 8).forEach(appendRow);
+      if (rows.length > 16) {
+        grid.append(el("button", {
+          type: "button",
+          className: "diff-expand",
+          attrs: { "aria-expanded": String(expanded) },
+          onClick: () => {
+            expanded = !expanded;
+            renderRows();
+            grid.querySelector<HTMLButtonElement>(".diff-expand")?.focus({ preventScroll: true });
+          },
+        }, expanded ? t(store, "collapseDiff") : interpolate(t(store, "showDiffLines"), { count: rows.length - 16 })));
+        if (!expanded) rows.slice(-8).forEach(appendRow);
+      }
+    };
+    renderRows();
+    body.append(el("div", "diff-toolbar", copy), scroll);
+  } else {
+    body.append(el("p", "diff-notice", t(store, change.additions === null ? "diffUnavailable" : change.operation === "create" ? "emptyFileCreated" : "noTextChanges")));
+  }
+  if (change.truncated && change.additions !== null) body.append(el("p", "diff-notice", t(store, "diffTruncated")));
+}
+
+type ChangeCardSource = FileChange | ArchivedChangeSummary;
+
+function isArchivedChange(change: ChangeCardSource): change is ArchivedChangeSummary {
+  return "seq" in change;
+}
+
+export function fileChangeCard(store: RendererStore, change: ChangeCardSource, open = false, bot?: DesktopBot): HTMLDetailsElement {
   const card = el("details", { className: "file-change", open, dataset: { changeId: change.id } });
   const summary = el("summary", undefined,
     el("span", { className: "change-path", title: change.path }, change.path),
     el("span", "change-operation", t(store, change.operation === "create" ? "createdFile" : change.operation === "edit" ? "editedFile" : "replacedFile")),
     el("span", "change-stats",
-      change.additions !== null && change.deletions !== null && el("span", "diff-additions", `+${change.additions}`),
-      change.additions !== null && change.deletions !== null && el("span", "diff-deletions", `−${change.deletions}`),
+      change.additions !== null && change.deletions !== null && el("span", "diff-additions", "+" + change.additions),
+      change.additions !== null && change.deletions !== null && el("span", "diff-deletions", "−" + change.deletions),
     ),
   );
   card.append(summary);
   let loaded = false;
+  let body: HTMLElement | undefined;
   const load = (): void => {
     if (loaded) return;
     loaded = true;
-    const body = el("div", "diff-body");
-    const language = store.state?.language ?? "en";
-    const rows = diffDisplayLines(change, language);
-    if (rows.length > 0) {
-      const copy = el("button", {
-        type: "button",
-        className: "diff-copy",
-        onClick: () => {
-          void (async () => {
-            try {
-              await navigator.clipboard.writeText(fileChangeText(change, language));
-              copy.textContent = t(store, "copiedDiff");
-            } catch { copy.textContent = t(store, "copyDiffFailed"); }
-          })();
-        },
-      }, t(store, "copyDiff"));
-      const grid = el("div", "diff-grid");
-      const scroll = el("div", {
-        className: "diff-lines",
-        tabIndex: 0,
-        attrs: { role: "region", "aria-label": `${t(store, "changes")} · ${change.path}` },
-      }, grid);
-      let expanded = false;
-      const appendRow = (line: DiffDisplayLine): void => grid.append(diffRow(line));
-      const renderRows = (): void => {
-        grid.replaceChildren();
-        if (rows.length <= 16 || expanded) rows.forEach(appendRow);
-        else rows.slice(0, 8).forEach(appendRow);
-        if (rows.length > 16) {
-          grid.append(el("button", {
-            type: "button",
-            className: "diff-expand",
-            attrs: { "aria-expanded": String(expanded) },
-            onClick: () => {
-              expanded = !expanded;
-              renderRows();
-              grid.querySelector<HTMLButtonElement>(".diff-expand")?.focus({ preventScroll: true });
-            },
-          }, expanded ? t(store, "collapseDiff") : interpolate(t(store, "showDiffLines"), { count: rows.length - 16 })));
-          if (!expanded) rows.slice(-8).forEach(appendRow);
-        }
-      };
-      renderRows();
-      body.append(el("div", "diff-toolbar", copy), scroll);
+    if (!body) {
+      body = el("div", "diff-body");
+      card.append(body);
     } else {
-      body.append(el("p", "diff-notice", t(store, change.additions === null ? "diffUnavailable" : change.operation === "create" ? "emptyFileCreated" : "noTextChanges")));
+      body.replaceChildren();
     }
-    if (change.truncated && change.additions !== null) body.append(el("p", "diff-notice", t(store, "diffTruncated")));
-    card.append(body);
+    if (!isArchivedChange(change)) {
+      renderChangeBody(store, body, change);
+      return;
+    }
+    if (!bot) {
+      body.append(el("p", "diff-notice", t(store, "changeUnavailable")));
+      loaded = false;
+      return;
+    }
+    const revision = bot.historyRevision ?? 0;
+    body.append(el("p", "diff-notice", t(store, "loadingChange")));
+    void getBridge().botChangeDetail(bot.id, change.seq, change.turnId, change.position, change.id).then((detail) => {
+      if (!card.isConnected || store.currentBot !== bot || (bot.historyRevision ?? 0) !== revision) return;
+      if (!detail) throw new Error(t(store, "changeUnavailable"));
+      renderChangeBody(store, body!, detail);
+    }).catch((error: unknown) => {
+      if (!card.isConnected || store.currentBot !== bot || (bot.historyRevision ?? 0) !== revision) return;
+      body!.replaceChildren(el("p", "diff-notice", errorText(error)));
+      loaded = false;
+      setStatus(store, errorText(error), "error");
+    });
   };
   card.addEventListener("toggle", () => { if (card.open) load(); });
   if (open) load();
   return card;
 }
 
+function requestArchivedChanges(store: RendererStore, bot: DesktopBot, before: number, cursor?: ArchivedChangeCursor): void {
+  if (bot.archivedChangesRequest) return;
+  const revision = bot.historyRevision ?? 0;
+  const request = getBridge().botChangePage(bot.id, before, cursor);
+  bot.archivedChangesRequest = request;
+  void request.then((page) => {
+    if (bot.archivedChangesRequest !== request || store.currentBot !== bot || bot.before !== before
+      || bot.archivedChangesBefore !== before || (bot.historyRevision ?? 0) !== revision) return;
+    const combined = new Map((bot.archivedChanges ?? []).map((change) => [change.id, change]));
+    for (const change of page.changes) if (!combined.has(change.id)) combined.set(change.id, change);
+    bot.archivedChanges = [...combined.values()];
+    bot.archivedChangeCursor = page.cursor;
+    bot.archivedChangesHasMore = page.hasMore;
+    bot.archivedChangesError = false;
+  }).catch((error: unknown) => {
+    if (bot.archivedChangesRequest === request && store.currentBot === bot
+      && bot.before === before && (bot.historyRevision ?? 0) === revision) {
+      bot.archivedChangesError = true;
+      setStatus(store, errorText(error), "error");
+    }
+  }).finally(() => {
+    if (bot.archivedChangesRequest === request) {
+      bot.archivedChangesRequest = undefined;
+      if (store.currentBot === bot) renderChanges(store);
+    }
+  });
+}
+
 export function renderChanges(store: RendererStore): void {
   const bot = store.currentBot;
   const before = bot?.before;
-  if (store.drawerPage === "changes" && before !== undefined && bot.olderChangePaths.length
-    && !bot.olderChanges && !bot.olderChangesRequest) {
-    const request = getBridge().olderBotChanges(bot.id, before);
-    bot.olderChangesRequest = request;
-    void request.then((changes) => {
-      if (bot.olderChangesRequest !== request) return;
-      bot.olderChanges = changes;
-      if (store.currentBot === bot) renderChanges(store);
-    }).catch((error: unknown) => {
-      if (store.currentBot === bot && bot.olderChangesRequest === request) setStatus(store, errorText(error), "error");
-    }).finally(() => { if (bot.olderChangesRequest === request) bot.olderChangesRequest = undefined; });
+  if (bot && bot.archivedChangesBefore !== before) {
+    bot.archivedChanges = undefined;
+    bot.archivedChangeCursor = undefined;
+    bot.archivedChangesHasMore = undefined;
+    bot.archivedChangesRequest = undefined;
+    bot.archivedChangesError = false;
+    bot.archivedChangesBefore = before;
+    bot.historyRevision = (bot.historyRevision ?? 0) + 1;
   }
-  const changes = botChanges(store);
+  if (store.drawerPage === "changes" && bot && before !== undefined && bot.olderChangePaths.length
+    && bot.archivedChanges === undefined && !bot.archivedChangesRequest && !bot.archivedChangesError) {
+    requestArchivedChanges(store, bot, before);
+  }
+
+  const timelineChanges = botChanges(store).toReversed();
+  const timelineIds = new Set(timelineChanges.map((change) => change.id));
+  const archivedChanges = (bot?.archivedChanges ?? []).filter((change) => !timelineIds.has(change.id));
+  const changes: ChangeCardSource[] = [...timelineChanges, ...archivedChanges];
   const count = element<HTMLSpanElement>("changes-count");
-  const files = new Set([...(bot?.olderChangePaths ?? []), ...changes.map((change) => change.path)]).size;
+  const files = new Set([...(bot?.olderChangePaths ?? []), ...timelineChanges.map((change) => change.path)]).size;
   count.hidden = files === 0;
   count.textContent = String(files);
-  element<HTMLDivElement>("changes-summary").textContent = changes.length === 0 ? ""
+  element<HTMLDivElement>("changes-summary").textContent = files === 0 ? ""
     : interpolate(t(store, "changesSummary"), { files, changes: changes.length });
+
   const list = element<HTMLDivElement>("change-list");
   const open = new Set(Array.from(list.querySelectorAll<HTMLDetailsElement>(".file-change[open]"), (card) => card.dataset.changeId));
   list.replaceChildren();
-  if (changes.length === 0) {
+
+  if (changes.length === 0 && bot?.archivedChangesRequest) {
+    list.append(el("p", "muted", t(store, "loadingOlderChanges")));
+  } else if (changes.length === 0 && bot?.archivedChangesError) {
+    list.append(el("button", {
+      type: "button", className: "small-button",
+      onClick: () => {
+        if (bot.before === undefined) return;
+        bot.archivedChangesError = false;
+        requestArchivedChanges(store, bot, bot.before, bot.archivedChangeCursor);
+        renderChanges(store);
+      },
+    }, t(store, "retry")));
+  } else if (changes.length === 0) {
     list.append(el("p", "empty", t(store, "noChanges")));
   } else {
-    // Each entry is the diff at the time of the operation, including repeated edits to one path.
-    for (const change of changes.toReversed()) list.append(fileChangeCard(store, change, open.has(change.id)));
+    for (const change of changes) list.append(fileChangeCard(store, change, open.has(change.id), bot));
+  }
+
+  if (bot?.archivedChangesRequest && changes.length > 0) {
+    list.append(el("p", "muted", t(store, "loadingOlderChanges")));
+  } else if (bot?.archivedChangesError) {
+    list.append(el("button", {
+      type: "button", className: "small-button",
+      onClick: () => {
+        if (bot.before === undefined) return;
+        bot.archivedChangesError = false;
+        requestArchivedChanges(store, bot, bot.before, bot.archivedChangeCursor);
+        renderChanges(store);
+      },
+    }, t(store, "retry")));
+  } else if (bot?.archivedChangesHasMore && bot.archivedChangeCursor) {
+    list.append(el("button", {
+      type: "button", className: "small-button",
+      onClick: () => {
+        if (bot.before === undefined) return;
+        requestArchivedChanges(store, bot, bot.before, bot.archivedChangeCursor);
+        renderChanges(store);
+      },
+    }, t(store, "loadOlderChanges")));
   }
 }

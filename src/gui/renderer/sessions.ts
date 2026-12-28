@@ -54,12 +54,21 @@ export async function loadSessionHistory(store: RendererStore): Promise<string> 
   return saved.activeId;
 }
 
+export function resetArchivedChanges(bot: DesktopBot, before = bot.before): void {
+  bot.archivedChanges = undefined;
+  bot.archivedChangeCursor = undefined;
+  bot.archivedChangesHasMore = undefined;
+  bot.archivedChangesRequest = undefined;
+  bot.archivedChangesError = false;
+  bot.archivedChangesBefore = before;
+  bot.historyRevision = (bot.historyRevision ?? 0) + 1;
+}
+
 function applyBotPage(bot: DesktopBot, page: BotPage, prepend: boolean): void {
   bot.turns = prepend ? [...page.turns, ...bot.turns] : page.turns;
   bot.before = page.before;
   bot.olderChangePaths = page.olderChangePaths;
-  bot.olderChanges = undefined;
-  bot.olderChangesRequest = undefined;
+  resetArchivedChanges(bot, page.before);
   bot.expandedHistory = prepend;
 }
 
